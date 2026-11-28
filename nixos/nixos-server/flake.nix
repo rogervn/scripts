@@ -28,7 +28,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     authentik-nix = {
-      url = "github:nix-community/authentik-nix/version/2026.8.6";
+      url = "github:nix-community/authentik-nix/version/2026.8.7";
       # DO NOT add inputs.nixpkgs.follows — explicitly unsupported by authentik-nix
     };
   };
