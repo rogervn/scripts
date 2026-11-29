@@ -1,6 +1,10 @@
 { lib, pkgs, ... }:
 let
   registry = import ./service-registry.nix { inherit pkgs; };
+  inherit (registry.services.adguardhome) port;
+  # 26.11 deprecates `port` for `settings.http.address`; 26.05 (the Pis) overwrites http.address from `port`
+  # TODO: drop useHttpAddress and keep only settings.http.address once the Pis move to 26.11
+  useHttpAddress = lib.versionAtLeast lib.trivial.release "26.11";
 in
 {
   # free up port 53 locally
@@ -13,8 +17,9 @@ in
     enable = true;
     openFirewall = true;
     # No host assertion: every DNS host runs an instance
-    inherit (registry.services.adguardhome) port;
+    port = lib.mkIf (!useHttpAddress) port;
     settings = {
+      http.address = lib.mkIf useHttpAddress "0.0.0.0:${toString port}";
       dns.upstream_dns = [
         "9.9.9.9"
         "149.112.112.112"
