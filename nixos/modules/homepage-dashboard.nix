@@ -18,7 +18,7 @@ let
     cp -r --no-preserve=mode ${../images} $out/icons
   '';
 
-  # TODO: drop when homepage is updated past 1.12.3 (fixed upstream in gethomepage/homepage#7353)
+  # TODO: drop when homepage is updated past 2.8.0 (fixed upstream in gethomepage/homepage#7353)
   # Beszel answers an expired token with 401, which the proxy never re-logs in on
   packageProxy = "${config.services.homepage-dashboard.package}/share/homepage/.next/server/pages/api/services/proxy.js";
   patchedProxy = pkgs.runCommand "homepage-proxy.js" { } ''

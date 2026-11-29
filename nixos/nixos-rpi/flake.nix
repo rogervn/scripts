@@ -12,6 +12,8 @@
     # Never override nixos-raspberrypi's nixpkgs: the cachix kernels are built against its lock.
     nixos-raspberrypi.url = "github:nvmd/nixos-raspberrypi/main";
     nixpkgs.follows = "nixos-raspberrypi/nixpkgs";
+    # Service packages only, see unstableServices; the system and kernel stay on nixos-raspberrypi's nixpkgs
+    nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
     disko = {
       url = "github:nix-community/disko";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -33,9 +35,28 @@
       disko,
       home-manager,
       nixos-raspberrypi,
+      nixpkgs-unstable,
       ...
     }:
     let
+      # Service packages from unstable on every Pi; the kernel stays on stable for the nixos-raspberrypi cache
+      unstableServices = {
+        nixpkgs.overlays = [
+          (_: _: {
+            inherit (nixpkgs-unstable.legacyPackages.aarch64-linux)
+              beszel
+              keepalived
+              uptime-kuma
+              tailscale
+              adguardhome
+              nginx
+              nginxStable
+              homepage-dashboard
+              cloudflare-dyndns
+              ;
+          })
+        ];
+      };
       mkPi =
         host: board: extraModules:
         nixos-raspberrypi.lib.nixosSystem {
@@ -52,6 +73,7 @@
             ../modules/secrets-rpi.nix
             agenix.nixosModules.default
             home-manager.nixosModules.home-manager
+            unstableServices
             ({ pkgs, ... }: {
               environment.systemPackages = [ agenix.packages.${pkgs.stdenv.hostPlatform.system}.default ];
             })
