@@ -40,9 +40,22 @@ let
       }
       // lib.optionalAttrs (entry.widget != { }) {
         inherit (entry) widget;
+      }
+      // lib.optionalAttrs (entry.widgets != [ ]) {
+        inherit (entry) widgets;
       };
     }) entries;
   }) groupedServices;
+
+  mkKumaWidget = slug: {
+    type = "uptimekuma";
+    url = localUrl "uptimekuma";
+    inherit slug;
+    fields = [
+      "up"
+      "down"
+    ];
+  };
 
   # Beszel system path IDs, used for the host monitoring cards.
   beszelSystems = {
@@ -146,6 +159,10 @@ in
               type = lib.types.attrs;
               default = { };
             };
+            widgets = lib.mkOption {
+              type = lib.types.listOf lib.types.attrs;
+              default = [ ];
+            };
           };
         }
       );
@@ -163,20 +180,14 @@ in
             group = "Infrastructure";
             name = "Uptime Kuma";
             href = localUrl "uptimekuma";
-            description = "Service uptime monitoring";
+            description = "Services · Backups";
             icon = "uptime-kuma";
             siteMonitor = localUrl "uptimekuma";
-            widget = {
-              type = "uptimekuma";
-              url = localUrl "uptimekuma";
-              slug = "home-services";
-              fields = [
-                "up"
-                "down"
-                "uptime"
-                "incident"
-              ];
-            };
+            # One row per Kuma status page; each widget counts a whole page
+            widgets = map mkKumaWidget [
+              "home-services"
+              "home-backups"
+            ];
           }
           {
             group = "Applications";
