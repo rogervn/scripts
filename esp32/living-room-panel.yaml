@@ -1,0 +1,650 @@
+substitutions:
+  pc_switch: switch.grillplats_plug
+  pc_power: sensor.grillplats_plug_power
+  timer_entity: timer.living_room_timer
+  timer_minutes: input_number.timer_input_minutes
+  timer_start_script: script.start_living_room_timer
+  status_entity: input_select.living_room_status
+  sleep_after: 30s
+
+  c_bg: "0x0E0E12"
+  c_tile: "0x1C1C22"
+  c_tile_pressed: "0x2A2A33"
+  c_text: "0xFFFFFF"
+  c_muted: "0x8A8A96"
+  c_pc: "0x4CAF50"
+  c_scenes: "0x9C7CFF"
+  c_timer: "0xFFB547"
+  c_ok: "0x4CAF50"
+  c_alert: "0xFF5252"
+  c_info: "0x4F8CFF"
+
+esphome:
+  name: living-room-panel
+  friendly_name: Living Room Panel
+  on_boot:
+    priority: -100
+    then:
+      - script.execute: refresh_ui
+
+esp32:
+  variant: esp32s3
+  flash_size: 16MB
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  # USB on this board goes through a CH340 to UART0
+  hardware_uart: UART0
+
+debug:
+  update_interval: 60s
+
+api:
+  encryption:
+    key: !secret panel_api_key
+
+ota:
+  - platform: esphome
+    # Reuses the API encryption key
+    encryption: {}
+    on_begin:
+      # Avoids screen flicker while flashing
+      - light.turn_off:
+          id: backlight
+          transition_length: 0s
+      - lambda: "id(backlight).loop();"
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "Living-Room-Panel"
+    password: !secret panel_fallback_ap_password
+
+captive_portal:
+
+button:
+  - platform: restart
+    name: Restart
+
+time:
+  - platform: homeassistant
+    id: ha_time
+
+# ---------------- Hardware (ESPHome devices page for Guition ESP32-S3-4848S040) ----------------
+
+output:
+  - platform: ledc
+    id: backlight_output
+    pin: GPIO38
+    frequency: 150Hz
+    min_power: 0.01
+    zero_means_zero: true
+
+light:
+  - platform: monochromatic
+    id: backlight
+    name: Backlight
+    output: backlight_output
+    restore_mode: ALWAYS_ON
+    default_transition_length: 500ms
+
+spi:
+  - id: lcd_spi
+    clk_pin: GPIO48
+    mosi_pin: GPIO47
+
+i2c:
+  id: touch_bus
+  sda: GPIO19
+  scl:
+    number: 45
+    ignore_strapping_warning: true
+
+display:
+  - platform: st7701s
+    id: tft_display
+    dimensions:
+      width: 480
+      height: 480
+    spi_mode: MODE3
+    data_rate: 2MHz
+    color_order: RGB
+    invert_colors: false
+    cs_pin: 39
+    de_pin: 18
+    hsync_pin: 16
+    vsync_pin: 17
+    pclk_pin: 21
+    pclk_frequency: 12MHz
+    pclk_inverted: false
+    hsync_pulse_width: 8
+    hsync_front_porch: 10
+    hsync_back_porch: 20
+    vsync_pulse_width: 8
+    vsync_front_porch: 10
+    vsync_back_porch: 10
+    update_interval: never
+    auto_clear_enabled: false
+    init_sequence:
+      - 1
+      - [0xFF, 0x77, 0x01, 0x00, 0x00, 0x10]
+      - [0xCD, 0x00]
+    data_pins:
+      red: [11, 12, 13, 14, 0]
+      green: [8, 20, 3, 46, 9, 10]
+      blue: [4, 5, 6, 7, 15]
+
+touchscreen:
+  - platform: gt911
+    id: tft_touch
+    display: tft_display
+    on_release:
+      # First touch after sleep only wakes the screen
+      - if:
+          condition: lvgl.is_paused
+          then:
+            - lvgl.resume:
+            - lvgl.widget.redraw:
+            - light.turn_on: backlight
+
+# ---------------- State from Home Assistant ----------------
+
+text_sensor:
+  - platform: debug
+    reset_reason:
+      name: Reset reason
+  - platform: homeassistant
+    id: pc_state
+    entity_id: ${pc_switch}
+    on_value:
+      - script.execute: refresh_ui
+  - platform: homeassistant
+    id: timer_state
+    entity_id: ${timer_entity}
+    on_value:
+      - script.execute: refresh_ui
+  - platform: homeassistant
+    id: timer_finishes_at
+    entity_id: ${timer_entity}
+    attribute: finishes_at
+    on_value:
+      - script.execute: refresh_ui
+  - platform: homeassistant
+    id: timer_remaining
+    entity_id: ${timer_entity}
+    attribute: remaining
+    on_value:
+      - script.execute: refresh_ui
+  - platform: homeassistant
+    id: status
+    entity_id: ${status_entity}
+    on_value:
+      - script.execute: refresh_ui
+
+sensor:
+  - platform: uptime
+    name: Uptime
+  - platform: wifi_signal
+    name: Wi-Fi signal
+    update_interval: 60s
+  - platform: homeassistant
+    id: pc_watts
+    entity_id: ${pc_power}
+    on_value:
+      - script.execute: refresh_ui
+  - platform: homeassistant
+    id: timer_mins
+    entity_id: ${timer_minutes}
+    on_value:
+      - lvgl.slider.update:
+          id: timer_slider
+          value: !lambda return x;
+      - script.execute: refresh_ui
+
+# ---------------- Logic ----------------
+
+script:
+  - id: refresh_ui
+    mode: restart
+    then:
+      - lambda: |-
+          auto show = [](lv_obj_t *o, bool on) {
+            if (on) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+          };
+          char buf[48];
+
+          // Desktop PC
+          bool pc_on = id(pc_state).state == "on";
+          if (pc_on && !isnan(id(pc_watts).state)) {
+            snprintf(buf, sizeof(buf), "On  %.0f W", id(pc_watts).state);
+            lv_label_set_text(id(pc_sub), buf);
+          } else {
+            lv_label_set_text(id(pc_sub), pc_on ? "On" : "Off");
+          }
+          lv_obj_set_style_text_color(id(pc_icon), lv_color_hex(pc_on ? ${c_pc} : ${c_muted}), 0);
+          lv_label_set_text(id(pc_hint), pc_on ? "Hold to turn off" : "Tap to turn on");
+
+          // Timer
+          const std::string &ts = id(timer_state).state;
+          int mins = isnan(id(timer_mins).state) ? 0 : (int) id(timer_mins).state;
+          show(id(tov_start), ts == "idle" || ts.empty());
+          show(id(tov_slider_row), ts == "idle" || ts.empty());
+          show(id(tov_pause), ts == "active");
+          show(id(tov_resume), ts == "paused");
+          show(id(tov_cancel), ts == "active" || ts == "paused");
+          snprintf(buf, sizeof(buf), "%d min", mins);
+          lv_label_set_text(id(tov_minutes), buf);
+          if (ts == "idle" || ts.empty()) {
+            lv_label_set_text(id(timer_value), buf);
+            lv_label_set_text(id(timer_sub), "Tap to start");
+          }
+          id(tick_timer).execute();
+
+          // Status ("Action" card on the dashboard)
+          const std::string &st = id(status).state;
+          uint32_t col = ${c_ok};
+          const char *msg = "Nothing to do!";
+          if (st == "timer_up") { col = ${c_alert}; msg = "Timer finished!"; }
+          else if (st == "washing_machine_finished") { col = ${c_info}; msg = "Washing machine finished!"; }
+          lv_label_set_text(id(status_sub), msg);
+          lv_obj_set_style_text_color(id(status_icon), lv_color_hex(col), 0);
+          lv_obj_set_style_border_color(id(tile_status), lv_color_hex(col), 0);
+          lv_obj_set_style_border_width(id(tile_status), st == "clear" || st.empty() ? 0 : 3, 0);
+          lv_label_set_text(id(status_hint), st == "clear" || st.empty() ? "" : "Tap to clear");
+
+  # Countdown is computed locally from finishes_at; HA only updates 'remaining' on pause
+  - id: tick_timer
+    mode: restart
+    then:
+      - lambda: |-
+          const std::string &ts = id(timer_state).state;
+          if (ts != "active" && ts != "paused") return;
+          long secs = -1;
+          if (ts == "active") {
+            int Y, M, D, h, m, s, oh = 0, om = 0;
+            char sign = '+';
+            const char *f = id(timer_finishes_at).state.c_str();
+            if (sscanf(f, "%d-%d-%dT%d:%d:%d", &Y, &M, &D, &h, &m, &s) == 6) {
+              const char *tz = strpbrk(f + 19, "+-Z");
+              if (tz && *tz != 'Z') { sign = *tz; sscanf(tz + 1, "%d:%d", &oh, &om); }
+              // days_from_civil (Howard Hinnant)
+              int y = Y - (M <= 2);
+              long era = (y >= 0 ? y : y - 399) / 400;
+              unsigned yoe = (unsigned) (y - era * 400);
+              unsigned doy = (153 * (M + (M > 2 ? -3 : 9)) + 2) / 5 + D - 1;
+              unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+              long days = era * 146097 + (long) doe - 719468;
+              long epoch = days * 86400 + h * 3600 + m * 60 + s;
+              long off = (oh * 3600 + om * 60) * (sign == '-' ? -1 : 1);
+              epoch -= off;
+              auto now = id(ha_time).now();
+              if (now.is_valid()) secs = epoch - (long) now.timestamp;
+            }
+          } else {
+            int h = 0, m = 0, s = 0;
+            if (sscanf(id(timer_remaining).state.c_str(), "%d:%d:%d", &h, &m, &s) == 3)
+              secs = h * 3600 + m * 60 + s;
+          }
+          if (secs < 0) secs = 0;
+          char buf[16];
+          snprintf(buf, sizeof(buf), "%ld:%02ld", secs / 60, secs % 60);
+          lv_label_set_text(id(timer_value), buf);
+          lv_label_set_text(id(timer_sub), ts == "active" ? "Running" : "Paused");
+
+interval:
+  - interval: 1s
+    then:
+      - script.execute: tick_timer
+
+# ---------------- UI ----------------
+
+font:
+  - file: { type: gfonts, family: Montserrat, weight: 600 }
+    id: f_title
+    size: 24
+  - file: { type: gfonts, family: Montserrat, weight: 500 }
+    id: f_sub
+    size: 18
+  - file: { type: gfonts, family: Montserrat, weight: 600 }
+    id: f_value
+    size: 44
+    glyphs: "0123456789: minW"
+  - file: "https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf"
+    id: f_icon
+    size: 52
+    glyphs:
+      - "\U000F0AAB" # desktop-tower-monitor
+      - "\U000F03D8" # palette
+      - "\U000F051B" # timer-outline
+      - "\U000F08A8" # clipboard-check-outline
+      - "\U000F050D" # theater
+      - "\U000F0502" # television
+      - "\U000F171C" # food-turkey
+      - "\U000F0B79" # chat
+      - "\U000F040A" # play
+      - "\U000F03E4" # pause
+      - "\U000F04DB" # stop
+      - "\U000F0156" # close
+
+lvgl:
+  displays:
+    - tft_display
+  touchscreens:
+    - tft_touch
+  buffer_size: 25%
+  on_idle:
+    timeout: ${sleep_after}
+    then:
+      - lvgl.widget.hide: [ov_scenes, ov_timer]
+      - light.turn_off: backlight
+      - lvgl.pause:
+
+  theme:
+    label:
+      text_color: ${c_text}
+    button:
+      bg_color: ${c_tile}
+      radius: 28
+      shadow_width: 0
+      border_width: 0
+      pressed:
+        bg_color: ${c_tile_pressed}
+
+  style_definitions:
+    - id: tile
+      width: 222
+      height: 222
+      radius: 28
+      bg_color: ${c_tile}
+      pad_all: 0
+    - id: icon_style
+      text_font: f_icon
+      align: TOP_LEFT
+      x: 22
+      y: 20
+    - id: title_style
+      text_font: f_title
+      align: BOTTOM_LEFT
+      x: 22
+      y: -48
+    - id: sub_style
+      text_font: f_sub
+      text_color: ${c_muted}
+      align: BOTTOM_LEFT
+      x: 22
+      y: -20
+    - id: hint_style
+      text_font: f_sub
+      text_color: 0x5C5C68
+      align: TOP_RIGHT
+      x: -20
+      y: 34
+      text_align: RIGHT
+    - id: overlay_btn
+      height: 96
+      radius: 24
+      bg_color: ${c_tile}
+    - id: overlay_bg
+      width: 100%
+      height: 100%
+      bg_color: 0x000000
+      bg_opa: 88%
+      border_width: 0
+      radius: 0
+      pad_all: 0
+
+  bg_color: ${c_bg}
+
+  widgets:
+    # Desktop PC: tap turns on; turning off needs a hold so a running PC isn't cut by accident
+    - button:
+        id: tile_pc
+        styles: tile
+        x: 12
+        y: 12
+        on_short_click:
+          - if:
+              condition:
+                lambda: return id(pc_state).state != "on";
+              then:
+                - homeassistant.action:
+                    action: switch.turn_on
+                    data:
+                      entity_id: ${pc_switch}
+        on_long_press:
+          - homeassistant.action:
+              action: switch.turn_off
+              data:
+                entity_id: ${pc_switch}
+        widgets:
+          - label: { id: pc_icon, styles: icon_style, text: "\U000F0AAB", text_color: "${c_muted}" }
+          - label: { id: pc_hint, styles: hint_style, text: "" }
+          - label: { styles: title_style, text: "Desktop PC" }
+          - label: { id: pc_sub, styles: sub_style, text: "-" }
+
+    - button:
+        id: tile_scenes
+        styles: tile
+        x: 246
+        y: 12
+        on_click:
+          - lvgl.widget.show: ov_scenes
+        widgets:
+          - label: { styles: icon_style, text: "\U000F03D8", text_color: "${c_scenes}" }
+          - label: { styles: title_style, text: "Scenes" }
+          - label: { styles: sub_style, text: "Living room" }
+
+    - button:
+        id: tile_timer
+        styles: tile
+        x: 12
+        y: 246
+        on_click:
+          - lvgl.widget.show: ov_timer
+        widgets:
+          - label: { styles: icon_style, text: "\U000F051B", text_color: "${c_timer}" }
+          - label: { id: timer_value, text_font: f_value, align: RIGHT_MID, x: -22, y: -18, text: "--" }
+          - label: { styles: title_style, text: "Timer" }
+          - label: { id: timer_sub, styles: sub_style, text: "" }
+
+    - button:
+        id: tile_status
+        styles: tile
+        x: 246
+        y: 246
+        border_width: 0
+        on_click:
+          - homeassistant.action:
+              action: input_select.select_option
+              data:
+                entity_id: ${status_entity}
+                option: clear
+        widgets:
+          - label: { id: status_icon, styles: icon_style, text: "\U000F08A8", text_color: "${c_ok}" }
+          - label: { id: status_hint, styles: hint_style, text: "" }
+          - label: { styles: title_style, text: "Status" }
+          - label:
+              id: status_sub
+              styles: sub_style
+              width: 190
+              long_mode: DOT
+              text: ""
+
+  top_layer:
+    widgets:
+      # Scene picker; tapping the dimmed background closes it
+      - obj:
+          id: ov_scenes
+          styles: overlay_bg
+          hidden: true
+          on_click:
+            - lvgl.widget.hide: ov_scenes
+          widgets:
+            - label: { text_font: f_title, align: TOP_MID, y: 26, text: "Scenes" }
+            - obj:
+                align: CENTER
+                y: 16
+                width: 440
+                height: 400
+                bg_opa: TRANSP
+                border_width: 0
+                pad_all: 0
+                layout:
+                  type: FLEX
+                  flex_flow: COLUMN
+                  flex_align_main: CENTER
+                  pad_row: 12
+                widgets:
+                  - button:
+                      styles: overlay_btn
+                      width: 100%
+                      on_click:
+                        - homeassistant.action:
+                            action: scene.turn_on
+                            data: { entity_id: scene.watching_tv_weekday }
+                        - lvgl.widget.hide: ov_scenes
+                      widgets:
+                        - label: { text_font: f_icon, align: LEFT_MID, x: 16, text: "\U000F050D", text_color: "${c_scenes}" }
+                        - label: { text_font: f_title, align: LEFT_MID, x: 90, text: "TV weekday night" }
+                  - button:
+                      styles: overlay_btn
+                      width: 100%
+                      on_click:
+                        - homeassistant.action:
+                            action: scene.turn_on
+                            data: { entity_id: scene.watching_tv_weekend_night }
+                        - lvgl.widget.hide: ov_scenes
+                      widgets:
+                        - label: { text_font: f_icon, align: LEFT_MID, x: 16, text: "\U000F0502", text_color: "${c_scenes}" }
+                        - label: { text_font: f_title, align: LEFT_MID, x: 90, text: "TV weekend night" }
+                  - button:
+                      styles: overlay_btn
+                      width: 100%
+                      on_click:
+                        - homeassistant.action:
+                            action: scene.turn_on
+                            data: { entity_id: scene.dinner }
+                        - lvgl.widget.hide: ov_scenes
+                      widgets:
+                        - label: { text_font: f_icon, align: LEFT_MID, x: 16, text: "\U000F171C", text_color: "${c_scenes}" }
+                        - label: { text_font: f_title, align: LEFT_MID, x: 90, text: "Dinner" }
+                  - button:
+                      styles: overlay_btn
+                      width: 100%
+                      on_click:
+                        - homeassistant.action:
+                            action: scene.turn_on
+                            data: { entity_id: scene.visitors }
+                        - lvgl.widget.hide: ov_scenes
+                      widgets:
+                        - label: { text_font: f_icon, align: LEFT_MID, x: 16, text: "\U000F0B79", text_color: "${c_scenes}" }
+                        - label: { text_font: f_title, align: LEFT_MID, x: 90, text: "Visitors" }
+
+      # Timer controls; contents switch with the timer state in refresh_ui
+      - obj:
+          id: ov_timer
+          styles: overlay_bg
+          hidden: true
+          on_click:
+            - lvgl.widget.hide: ov_timer
+          widgets:
+            - label: { text_font: f_title, align: TOP_MID, y: 26, text: "Timer" }
+            - obj:
+                id: tov_slider_row
+                align: CENTER
+                y: -60
+                width: 420
+                height: 150
+                bg_opa: TRANSP
+                border_width: 0
+                pad_all: 0
+                widgets:
+                  - label: { id: tov_minutes, text_font: f_value, align: TOP_MID, text: "60 min" }
+                  - slider:
+                      id: timer_slider
+                      align: BOTTOM_MID
+                      y: -20
+                      width: 380
+                      height: 18
+                      min_value: 1
+                      max_value: 60
+                      value: 60
+                      bg_color: 0x33333D
+                      indicator: { bg_color: "${c_timer}" }
+                      knob: { bg_color: 0xFFFFFF, pad_all: 6 }
+                      on_value:
+                        - lvgl.label.update:
+                            id: tov_minutes
+                            text:
+                              format: "%d min"
+                              args: [(int) x]
+                      on_release:
+                        - homeassistant.action:
+                            action: input_number.set_value
+                            data:
+                              entity_id: ${timer_minutes}
+                              value: !lambda return to_string((int) lv_slider_get_value(id(timer_slider)));
+            - button:
+                id: tov_start
+                styles: overlay_btn
+                align: BOTTOM_MID
+                y: -60
+                width: 300
+                bg_color: ${c_timer}
+                on_click:
+                  - homeassistant.action:
+                      action: ${timer_start_script}
+                  - lvgl.widget.hide: ov_timer
+                widgets:
+                  - label: { text_font: f_icon, align: LEFT_MID, x: 40, text: "\U000F040A", text_color: 0x000000 }
+                  - label: { text_font: f_title, align: CENTER, x: 20, text: "Start", text_color: 0x000000 }
+            - button:
+                id: tov_pause
+                styles: overlay_btn
+                align: CENTER
+                y: -40
+                width: 300
+                on_click:
+                  - homeassistant.action:
+                      action: timer.pause
+                      data: { entity_id: "${timer_entity}" }
+                  - lvgl.widget.hide: ov_timer
+                widgets:
+                  - label: { text_font: f_icon, align: LEFT_MID, x: 40, text: "\U000F03E4", text_color: "${c_timer}" }
+                  - label: { text_font: f_title, align: CENTER, x: 20, text: "Pause" }
+            - button:
+                id: tov_resume
+                styles: overlay_btn
+                align: CENTER
+                y: -40
+                width: 300
+                on_click:
+                  - homeassistant.action:
+                      action: timer.start
+                      data: { entity_id: "${timer_entity}" }
+                  - lvgl.widget.hide: ov_timer
+                widgets:
+                  - label: { text_font: f_icon, align: LEFT_MID, x: 40, text: "\U000F040A", text_color: "${c_timer}" }
+                  - label: { text_font: f_title, align: CENTER, x: 20, text: "Resume" }
+            - button:
+                id: tov_cancel
+                styles: overlay_btn
+                align: CENTER
+                y: 76
+                width: 300
+                on_click:
+                  - homeassistant.action:
+                      action: timer.cancel
+                      data: { entity_id: "${timer_entity}" }
+                  - lvgl.widget.hide: ov_timer
+                widgets:
+                  - label: { text_font: f_icon, align: LEFT_MID, x: 40, text: "\U000F04DB", text_color: "${c_alert}" }
+                  - label: { text_font: f_title, align: CENTER, x: 20, text: "Cancel" }

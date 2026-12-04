@@ -1,0 +1,5 @@
+# ESPHome build output and caches
+.esphome/
+result*
+# Decrypted secrets (only the encrypted copy is committed)
+secrets.yaml
