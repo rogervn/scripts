@@ -27,6 +27,7 @@ esphome:
   on_boot:
     priority: -100
     then:
+      - lambda: id(lvgl_comp)->set_rotation(id(rotation));
       - script.execute: refresh_ui
 
 esp32:
@@ -154,7 +155,29 @@ touchscreen:
   - platform: gt911
     id: tft_touch
     display: tft_display
+    on_touch:
+      - lambda: |-
+          int32_t x = touch.x, y = touch.y;
+          id(lvgl_comp)->rotate_coordinates(x, y);
+          id(pull_y0) = id(pull_y1) = y;
+          id(pulling) = false;
+          id(pull_armed) = y < 50 && !id(lvgl_comp)->is_paused() &&
+                           lv_obj_has_flag(id(ov_settings), LV_OBJ_FLAG_HIDDEN);
+    on_update:
+      - lambda: |-
+          if (!id(pull_armed) || touches.empty()) return;
+          int32_t x = touches[0].x, y = touches[0].y;
+          id(lvgl_comp)->rotate_coordinates(x, y);
+          id(pull_y1) = y;
+          if (!id(pulling) && y - id(pull_y0) > 30) {
+            id(pulling) = true;
+            // A pull from the top must not also press the tile under the finger
+            lv_indev_wait_release(lv_indev_get_next(nullptr));
+          }
     on_release:
+      - lambda: |-
+          if (id(pulling) && id(pull_y1) - id(pull_y0) > 90) id(open_settings).execute();
+          id(pull_armed) = id(pulling) = false;
       # First touch after sleep only wakes the screen
       - if:
           condition: lvgl.is_paused
@@ -162,6 +185,24 @@ touchscreen:
             - lvgl.resume:
             - lvgl.widget.redraw:
             - light.turn_on: backlight
+
+globals:
+  # Screen rotation in degrees, kept across reboots
+  - id: rotation
+    type: int
+    restore_value: true
+    initial_value: "0"
+  # Pull-down-from-top gesture (logical, rotation-aware coordinates)
+  - id: pull_y0
+    type: int
+  - id: pull_y1
+    type: int
+  - id: pull_armed
+    type: bool
+    initial_value: "false"
+  - id: pulling
+    type: bool
+    initial_value: "false"
 
 # ---------------- State from Home Assistant ----------------
 
@@ -231,6 +272,28 @@ sensor:
 # ---------------- Logic ----------------
 
 script:
+  - id: open_settings
+    mode: single
+    then:
+      - lvgl.widget.hide: [ov_scenes, ov_timer, ov_input]
+      - lvgl.widget.show: ov_settings
+
+  - id: rotate_by
+    mode: queued
+    parameters:
+      deg: int
+    then:
+      - lambda: |-
+          id(rotation) = ((id(rotation) + deg) % 360 + 360) % 360;
+          id(lvgl_comp)->set_rotation(id(rotation));
+
+  - id: screen_off
+    mode: single
+    then:
+      - lvgl.widget.hide: [ov_scenes, ov_timer, ov_input, ov_settings]
+      - light.turn_off: backlight
+      - lvgl.pause:
+
   # Turning the PC on also wakes the TV and switches it to the PC input
   - id: pc_on_with_tv
     mode: single
@@ -416,17 +479,23 @@ font:
       - "\U000F04DB" # stop
       - "\U000F0156" # close
       - "\U000F02B4" # controller
+      - "\U000F0465" # rotate-left
+      - "\U000F0467" # rotate-right
+      - "\U000F0D90" # monitor-off
 
 lvgl:
+  id: lvgl_comp
   displays:
     - tft_display
+  # Enables runtime rotation from the settings sheet
+  rotation: 0
   touchscreens:
     - tft_touch
   buffer_size: 25%
   on_idle:
     timeout: ${sleep_after}
     then:
-      - lvgl.widget.hide: [ov_scenes, ov_timer, ov_input]
+      - lvgl.widget.hide: [ov_scenes, ov_timer, ov_input, ov_settings]
       - light.turn_off: backlight
       - lvgl.pause:
 
@@ -650,6 +719,81 @@ lvgl:
 
   top_layer:
     widgets:
+      # Grab handle hinting at the pull-down settings sheet
+      - obj:
+          align: TOP_MID
+          y: 4
+          width: 44
+          height: 5
+          radius: 3
+          bg_color: 0x3A3A44
+          border_width: 0
+          clickable: false
+
+      # Settings sheet, opened by pulling down from the top edge; tap outside to close
+      - obj:
+          id: ov_settings
+          styles: overlay_bg
+          bg_opa: 70%
+          hidden: true
+          on_click:
+            - lvgl.widget.hide: ov_settings
+          widgets:
+            - obj:
+                align: TOP_MID
+                y: 12
+                width: 456
+                height: 200
+                radius: 28
+                bg_color: ${c_tile}
+                border_width: 0
+                pad_all: 0
+                widgets:
+                  - label: { text_font: f_title, align: TOP_MID, y: 14, text: "Settings" }
+                  - obj:
+                      align: BOTTOM_MID
+                      y: -14
+                      width: SIZE_CONTENT
+                      height: SIZE_CONTENT
+                      bg_opa: TRANSP
+                      border_width: 0
+                      pad_all: 0
+                      layout: { type: FLEX, flex_flow: ROW, pad_column: 12 }
+                      widgets:
+                        - button:
+                            width: 132
+                            height: 116
+                            radius: 22
+                            bg_color: 0x26262E
+                            pressed: { bg_color: 0x33333D }
+                            on_click:
+                              - script.execute: { id: rotate_by, deg: 270 }
+                            widgets:
+                              - label: { text_font: f_icon, align: TOP_MID, y: 12, text: "\U000F0465" }
+                              - label: { text_font: f_sub, align: BOTTOM_MID, y: -12, text: "Rotate left" }
+                        - button:
+                            width: 132
+                            height: 116
+                            radius: 22
+                            bg_color: 0x26262E
+                            pressed: { bg_color: 0x33333D }
+                            on_click:
+                              - script.execute: { id: rotate_by, deg: 90 }
+                            widgets:
+                              - label: { text_font: f_icon, align: TOP_MID, y: 12, text: "\U000F0467" }
+                              - label: { text_font: f_sub, align: BOTTOM_MID, y: -12, text: "Rotate right" }
+                        - button:
+                            width: 132
+                            height: 116
+                            radius: 22
+                            bg_color: 0x26262E
+                            pressed: { bg_color: 0x33333D }
+                            on_click:
+                              - script.execute: screen_off
+                            widgets:
+                              - label: { text_font: f_icon, align: TOP_MID, y: 12, text: "\U000F0D90" }
+                              - label: { text_font: f_sub, align: BOTTOM_MID, y: -12, text: "Screen off" }
+
       # Connection warnings; hidden badges drop out of the row
       - obj:
           align: TOP_RIGHT
