@@ -65,6 +65,8 @@ ota:
 wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
+  # SSID is hidden; skip the scan and probe for it directly
+  hidden: true
   ap:
     ssid: "Living-Room-Dial"
     password: !secret dial_fallback_ap_password
