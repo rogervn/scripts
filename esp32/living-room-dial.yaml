@@ -110,6 +110,18 @@ globals:
   - id: asleep
     type: bool
     initial_value: "false"
+  # The current touch started while the screen was asleep, so it only wakes it
+  - id: touch_woke
+    type: bool
+    initial_value: "false"
+  # Picker values per page (0 volume, 1 brightness %, 2 warmth K), clockwise from the top
+  - id: presets
+    type: std::array<std::array<int, 8>, 3>
+    initial_value: "{{{6, 8, 10, 12, 14, 16, 18, 20}, {10, 25, 35, 50, 60, 75, 85, 100}, {2700, 3100, 3500, 3900, 4200, 4600, 5000, 5400}}}"
+  # Ring position under the finger while the picker is open; -1 = none
+  - id: pick_idx
+    type: int
+    initial_value: "-1"
   - id: t_x0
     type: int
   - id: t_y0
@@ -242,29 +254,42 @@ touchscreen:
   address: 0x15
   transform:
     mirror_x: false
-    mirror_y: true
-    swap_xy: true
-  # Swipes detected here rather than via LVGL gestures, which the full-screen arc swallows
+    mirror_y: false
+    swap_xy: false
+  # All gestures are decided here on release, so one touch is exactly one of:
+  # picker drag, swipe, or tap on the centre number. LVGL widgets have no click actions.
   on_touch:
     - lambda: |-
+        id(touch_woke) = id(asleep);
         id(t_x0) = id(t_x1) = touch.x;
         id(t_y0) = id(t_y1) = touch.y;
+        if (!id(touch_woke) && !lv_obj_has_flag(id(ov_pick), LV_OBJ_FLAG_HIDDEN))
+          id(ring_pick)->execute(touch.x, touch.y);
     - script.execute: wake
   on_update:
     - lambda: |-
-        if (!touches.empty()) {
-          id(t_x1) = touches[0].x;
-          id(t_y1) = touches[0].y;
-        }
+        if (touches.empty()) return;
+        id(t_x1) = touches[0].x;
+        id(t_y1) = touches[0].y;
+        if (!id(touch_woke) && !lv_obj_has_flag(id(ov_pick), LV_OBJ_FLAG_HIDDEN))
+          id(ring_pick)->execute(touches[0].x, touches[0].y);
   on_release:
     - lambda: |-
+        if (id(touch_woke)) return;
+        if (!lv_obj_has_flag(id(ov_pick), LV_OBJ_FLAG_HIDDEN)) {
+          if (id(pick_idx) >= 0) id(pick_commit).execute();
+          else id(close_picker).execute();
+          return;
+        }
         int dx = id(t_x1) - id(t_x0);
         int dy = id(t_y1) - id(t_y0);
-        ESP_LOGD("swipe", "dx=%d dy=%d", dx, dy);
-        // Touch axes are rotated 90° vs the panel: a physical left/right swipe shows up on y
-        if (abs(dy) > 60 && abs(dy) > abs(dx)) {
-          id(change_page)->execute(dy > 0 ? 1 : -1);
+        if (abs(dx) > 60 && abs(dx) > abs(dy)) {
+          id(change_page)->execute(dx < 0 ? 1 : -1);  // swipe left = next page
+          return;
         }
+        int cx = id(t_x0) - 180, cy = id(t_y0) - 180;
+        if (abs(dx) < 20 && abs(dy) < 20 && cx * cx + cy * cy < 100 * 100)
+          id(open_picker).execute();
 
 text_sensor:
   - platform: debug
@@ -338,21 +363,28 @@ binary_sensor:
       - delayed_on: 20ms
     on_press:
       - script.execute: wake
-      # Volume page: toggle mute. Light pages: off only, since the dial can't know which lights to turn on
+      # Picker open: just close it. Volume page: toggle mute. Light pages: off only,
+      # since the dial can't know which lights to turn on
       - if:
           condition:
-            lambda: return id(cur_page) == 0;
+            lambda: return !lv_obj_has_flag(id(ov_pick), LV_OBJ_FLAG_HIDDEN);
           then:
-            - homeassistant.action:
-                action: media_player.volume_mute
-                data:
-                  entity_id: ${speaker_entity}
-                  is_volume_muted: !lambda 'return id(muted) ? "false" : "true";'
+            - script.execute: close_picker
           else:
-            - homeassistant.action:
-                action: light.turn_off
-                data:
-                  entity_id: ${lights_entity}
+            - if:
+                condition:
+                  lambda: return id(cur_page) == 0;
+                then:
+                  - homeassistant.action:
+                      action: media_player.volume_mute
+                      data:
+                        entity_id: ${speaker_entity}
+                        is_volume_muted: !lambda 'return id(muted) ? "false" : "true";'
+                else:
+                  - homeassistant.action:
+                      action: light.turn_off
+                      data:
+                        entity_id: ${lights_entity}
 
   - platform: homeassistant
     id: ha_lights
@@ -388,6 +420,56 @@ script:
                 id: backlight
                 brightness: 80%
 
+  # Picks the ring position closest in angle to the touch; nearer the centre than the ring = none
+  - id: ring_pick
+    mode: restart
+    parameters:
+      x: int
+      y: int
+    then:
+      - lambda: |-
+          float dx = x - 180, dy = y - 180;
+          int idx = -1;
+          if (dx * dx + dy * dy >= 61 * 61) {  // ring buttons sit at radius 122
+            float deg = atan2f(dy, dx) * 180.0f / M_PI + 90.0f;  // 0 = top, clockwise
+            if (deg < 0) deg += 360.0f;
+            idx = ((int) lroundf(deg / 45.0f)) % 8;
+          }
+          if (idx != id(pick_idx)) {
+            id(pick_idx) = idx;
+            id(refresh_ui).execute();
+          }
+
+  # Applies the picked value through the same debounced path as the knob
+  - id: pick_commit
+    mode: single
+    then:
+      - lvgl.widget.hide: ov_pick
+      - lambda: |-
+          int v = id(presets)[id(cur_page)][id(pick_idx)];
+          id(pick_idx) = -1;
+          switch (id(cur_page)) {
+            case 0: id(vol) = v; id(pending_vol) = true; break;
+            case 1: id(bri) = v; id(pending_bri) = true; break;
+            case 2: id(warm) = v; id(pending_warm) = true; break;
+          }
+          id(last_local_ms) = millis();
+          id(refresh_ui).execute();
+
+  - id: open_picker
+    mode: single
+    then:
+      - lambda: id(pick_idx) = -1;
+      - script.execute: refresh_ui
+      - lvgl.widget.show: ov_pick
+
+  - id: close_picker
+    mode: single
+    then:
+      - lvgl.widget.hide: ov_pick
+      - lambda: id(pick_idx) = -1;
+      - script.execute: refresh_ui
+
   - id: change_page
     mode: single
     parameters:
@@ -415,8 +497,12 @@ script:
       - lambda: |-
           bool was_asleep = id(asleep);
           id(wake).execute();
-          // First nudge only wakes the screen
+          // First nudge only wakes the screen; with the picker open it just closes it
           if (was_asleep) return;
+          if (!lv_obj_has_flag(id(ov_pick), LV_OBJ_FLAG_HIDDEN)) {
+            id(close_picker).execute();
+            return;
+          }
           id(last_local_ms) = millis();
           switch (id(cur_page)) {
             case 0:
@@ -468,6 +554,32 @@ script:
           lv_label_set_text(id(icon_vol), id(muted) ? "\U000F0581" : "\U000F057E");
           lv_obj_set_style_arc_color(id(arc_vol), lv_color_hex(id(muted) ? ${c_muted} : ${c_vol}), LV_PART_INDICATOR);
           lv_obj_set_style_text_color(id(icon_vol), lv_color_hex(id(muted) ? ${c_muted} : ${c_vol}), 0);
+
+          // Picker (shared by all pages)
+          {
+            int pg = id(cur_page);
+            auto &pv = id(presets)[pg];
+            int current = pg == 0 ? id(vol) : pg == 1 ? id(bri) : id(warm);
+            int shown = id(pick_idx) >= 0 ? pv[id(pick_idx)] : current;
+            uint32_t accent = ${c_vol};
+            if (pg == 1) accent = ${c_bri};
+            if (pg == 2) {
+              float k = (shown - 2200) / 4300.0f;
+              auto m = [k](int a, int b) { return (int) (a + (b - a) * k); };
+              accent = (m(0xFF, 0xCF) << 16) | (m(0x8A, 0xE3) << 8) | m(0x2A, 0xFF);
+            }
+            set_text(id(pick_val), "%d", shown);
+            lv_label_set_text(id(pick_title), pg == 0 ? "VOLUME" : pg == 1 ? "BRIGHTNESS" : "WARMTH  K");
+            lv_obj_t *btns[8] = {id(pk_0), id(pk_1), id(pk_2), id(pk_3), id(pk_4), id(pk_5), id(pk_6), id(pk_7)};
+            for (int i = 0; i < 8; i++) {
+              bool on = pv[i] == shown;
+              lv_obj_t *lbl = lv_obj_get_child(btns[i], 0);
+              set_text(lbl, "%d", pv[i]);
+              lv_obj_set_style_bg_color(btns[i], lv_color_hex(on ? accent : 0x1C1C22), 0);
+              lv_obj_set_style_border_color(btns[i], lv_color_hex(on ? accent : 0x2E3440), 0);
+              lv_obj_set_style_text_color(lbl, lv_color_hex(on ? 0x000000 : ${c_text}), 0);
+            }
+          }
 
 interval:
   - interval: 1s
@@ -525,6 +637,7 @@ interval:
             lambda: return !id(asleep) && millis() - id(last_activity_ms) > ${sleep_after_ms};
           then:
             - lambda: id(asleep) = true;
+            - script.execute: close_picker
             - light.turn_off:
                 id: backlight
                 transition_length: 1s
@@ -552,6 +665,20 @@ font:
     id: f_sub
     size: 18
     glyphs: " ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  - file:
+      type: gfonts
+      family: Montserrat
+      weight: 600
+    id: f_preset
+    size: 24
+    glyphs: "0123456789"
+  - file:
+      type: gfonts
+      family: Montserrat
+      weight: 600
+    id: f_mid
+    size: 56
+    glyphs: "0123456789"
   - file: "https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf"
     id: f_icon
     size: 44
@@ -585,6 +712,84 @@ lvgl:
   # Connection warnings; hidden icons drop out of the row
   top_layer:
     widgets:
+      # Preset picker for the current page: 8 values on a clock face, driven by ring_pick
+      - obj:
+          id: ov_pick
+          hidden: true
+          width: 100%
+          height: 100%
+          radius: 0
+          border_width: 0
+          pad_all: 0
+          bg_color: 0x000000
+          bg_opa: 92%
+          widgets:
+            - label: { id: pick_val, text_font: f_mid, align: CENTER, y: -10, text: "" }
+            - label: { id: pick_title, text_font: f_sub, text_color: "${c_muted}", text_letter_space: 3, align: CENTER, y: 34, text: "" }
+            - obj:
+                id: pk_0
+                styles: preset_btn
+                x: 0
+                y: -122
+                clickable: false
+                widgets:
+                  - label: { text_font: f_preset, align: CENTER, text: "" }
+            - obj:
+                id: pk_1
+                styles: preset_btn
+                x: 86
+                y: -86
+                clickable: false
+                widgets:
+                  - label: { text_font: f_preset, align: CENTER, text: "" }
+            - obj:
+                id: pk_2
+                styles: preset_btn
+                x: 122
+                y: 0
+                clickable: false
+                widgets:
+                  - label: { text_font: f_preset, align: CENTER, text: "" }
+            - obj:
+                id: pk_3
+                styles: preset_btn
+                x: 86
+                y: 86
+                clickable: false
+                widgets:
+                  - label: { text_font: f_preset, align: CENTER, text: "" }
+            - obj:
+                id: pk_4
+                styles: preset_btn
+                x: 0
+                y: 122
+                clickable: false
+                widgets:
+                  - label: { text_font: f_preset, align: CENTER, text: "" }
+            - obj:
+                id: pk_5
+                styles: preset_btn
+                x: -86
+                y: 86
+                clickable: false
+                widgets:
+                  - label: { text_font: f_preset, align: CENTER, text: "" }
+            - obj:
+                id: pk_6
+                styles: preset_btn
+                x: -122
+                y: 0
+                clickable: false
+                widgets:
+                  - label: { text_font: f_preset, align: CENTER, text: "" }
+            - obj:
+                id: pk_7
+                styles: preset_btn
+                x: -86
+                y: -86
+                clickable: false
+                widgets:
+                  - label: { text_font: f_preset, align: CENTER, text: "" }
       - obj:
           align: BOTTOM_MID
           y: -12
@@ -603,6 +808,16 @@ lvgl:
     - id: page_style
       bg_color: ${c_bg}
       bg_opa: COVER
+    - id: preset_btn
+      width: 68
+      height: 68
+      radius: 34
+      bg_color: 0x1C1C22
+      border_width: 2
+      border_color: 0x23415A
+      shadow_width: 0
+      pad_all: 0
+      align: CENTER
     - id: dot
       width: 8
       height: 8
@@ -633,19 +848,6 @@ lvgl:
         - label: { id: icon_vol, styles: icon_style, text: "\U000F057E", text_color: "${c_vol}" }
         - label: { id: val_vol, styles: value_style, text: "10" }
         - label: { id: sub_vol, styles: sub_style, text: "VOLUME" }
-        - obj:
-            align: CENTER
-            y: 132
-            width: 60
-            height: 12
-            bg_opa: TRANSP
-            border_width: 0
-            pad_all: 0
-            layout: { type: FLEX, flex_flow: ROW, flex_align_main: CENTER, flex_align_cross: CENTER, pad_column: 8 }
-            widgets:
-              - obj: { styles: dot, width: 22, bg_color: "${c_vol}" }
-              - obj: { styles: dot }
-              - obj: { styles: dot }
 
     - id: page_bri
       styles: page_style
