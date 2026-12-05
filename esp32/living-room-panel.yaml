@@ -415,7 +415,6 @@ font:
       - "\U000F03E4" # pause
       - "\U000F04DB" # stop
       - "\U000F0156" # close
-      - "\U000F0841" # video-input-hdmi
       - "\U000F02B4" # controller
 
 lvgl:
@@ -531,7 +530,7 @@ lvgl:
         on_click:
           - lvgl.widget.show: ov_input
         widgets:
-          - label: { styles: icon_style, text: "\U000F0841", text_color: "${c_input}" }
+          - label: { styles: icon_style, text: "\U000F0502", text_color: "${c_input}" }
           - button:
               id: tv_power
               align: TOP_RIGHT
