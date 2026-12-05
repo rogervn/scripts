@@ -469,6 +469,20 @@ script:
           lv_obj_set_style_text_color(id(icon_vol), lv_color_hex(id(muted) ? ${c_muted} : ${c_vol}), 0);
 
 interval:
+  - interval: 1s
+    then:
+      - if:
+          condition: wifi.connected
+          then:
+            - lvgl.widget.hide: wifi_off
+          else:
+            - lvgl.widget.show: wifi_off
+      - if:
+          condition: api.connected
+          then:
+            - lvgl.widget.hide: ha_off
+          else:
+            - lvgl.widget.show: ha_off
   # Send only once the knob has been still for 250ms, so HA gets one value per turn
   - interval: 50ms
     then:
@@ -517,6 +531,12 @@ interval:
 # ---------------- UI ----------------
 
 font:
+  - file: "https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf"
+    id: f_badge
+    size: 26
+    glyphs:
+      - "\U000F05AA" # wifi-off
+      - "\U000F1A47" # home-off-outline
   - file:
       type: gfonts
       family: Montserrat
@@ -561,6 +581,23 @@ lvgl:
         pad_all: 0
     label:
       text_color: ${c_text}
+  # Connection warnings; hidden icons drop out of the row
+  top_layer:
+    widgets:
+      - obj:
+          align: BOTTOM_MID
+          y: -12
+          width: SIZE_CONTENT
+          height: SIZE_CONTENT
+          bg_opa: TRANSP
+          border_width: 0
+          pad_all: 0
+          clickable: false
+          layout: { type: FLEX, flex_flow: ROW, pad_column: 8 }
+          widgets:
+            - label: { id: wifi_off, text_font: f_badge, text: "\U000F05AA", text_color: 0xFF5252 }
+            - label: { id: ha_off, text_font: f_badge, text: "\U000F1A47", text_color: 0xFF5252 }
+
   style_definitions:
     - id: page_style
       bg_color: ${c_bg}

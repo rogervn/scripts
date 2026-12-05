@@ -304,11 +304,31 @@ script:
 interval:
   - interval: 1s
     then:
+      - if:
+          condition: wifi.connected
+          then:
+            - lvgl.widget.hide: wifi_off
+          else:
+            - lvgl.widget.show: wifi_off
+      - if:
+          condition: api.connected
+          then:
+            - lvgl.widget.hide: ha_off
+          else:
+            - lvgl.widget.show: ha_off
+  - interval: 1s
+    then:
       - script.execute: tick_timer
 
 # ---------------- UI ----------------
 
 font:
+  - file: "https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/fonts/materialdesignicons-webfont.ttf"
+    id: f_badge
+    size: 26
+    glyphs:
+      - "\U000F05AA" # wifi-off
+      - "\U000F1A47" # home-off-outline
   - file: { type: gfonts, family: Montserrat, weight: 600 }
     id: f_title
     size: 24
@@ -482,6 +502,41 @@ lvgl:
 
   top_layer:
     widgets:
+      # Connection warnings; hidden badges drop out of the row
+      - obj:
+          align: TOP_RIGHT
+          x: -4
+          y: 4
+          width: SIZE_CONTENT
+          height: SIZE_CONTENT
+          bg_opa: TRANSP
+          border_width: 0
+          pad_all: 0
+          clickable: false
+          layout: { type: FLEX, flex_flow: ROW, pad_column: 6 }
+          widgets:
+            - obj:
+                id: wifi_off
+                width: 40
+                height: 40
+                radius: 20
+                bg_color: 0xFF5252
+                border_width: 0
+                pad_all: 0
+                clickable: false
+                widgets:
+                  - label: { text_font: f_badge, align: CENTER, text: "\U000F05AA", text_color: 0xFFFFFF }
+            - obj:
+                id: ha_off
+                width: 40
+                height: 40
+                radius: 20
+                bg_color: 0xFF5252
+                border_width: 0
+                pad_all: 0
+                clickable: false
+                widgets:
+                  - label: { text_font: f_badge, align: CENTER, text: "\U000F1A47", text_color: 0xFFFFFF }
       # Scene picker; tapping the dimmed background closes it
       - obj:
           id: ov_scenes
