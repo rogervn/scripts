@@ -2,20 +2,9 @@
   pkgs,
   lib,
   config,
-  pam_shim,
   ...
 }:
 {
-  imports = [
-    pam_shim.homeModules.default
-  ];
-  pamShim.enable = true;
-
-  programs.noctalia = {
-    enable = true;
-    package = config.lib.pamShim.replacePam pkgs.noctalia;
-  };
-
   home = {
     # Updating niri must not restart the running compositor and tear down the session.
     file.".config/systemd/user/niri.service.d/home-manager.conf".text = ''

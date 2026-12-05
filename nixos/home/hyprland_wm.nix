@@ -2,7 +2,6 @@
   pkgs,
   lib,
   config,
-  pam_shim ? null,
   ...
 }:
 {
@@ -43,12 +42,4 @@
     bibata-cursors
     uwsm
   ];
-}
-// lib.optionalAttrs (pam_shim != null) {
-  imports = [ pam_shim.homeModules.default ];
-  pamShim.enable = true;
-  programs.noctalia = {
-    enable = true;
-    package = config.lib.pamShim.replacePam pkgs.noctalia;
-  };
 }

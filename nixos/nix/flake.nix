@@ -11,10 +11,6 @@
       url = "github:nix-community/nixvim";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    pam_shim = {
-      url = "github:Cu3PO42/pam_shim";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
   };
 
   outputs =
@@ -22,7 +18,6 @@
       nixpkgs,
       home-manager,
       nixvim,
-      pam_shim,
       ...
     }:
     let
@@ -38,7 +33,6 @@
             inherit
               userName
               nixvim
-              pam_shim
               ;
           };
           modules = [ ./home-desktop.nix ];

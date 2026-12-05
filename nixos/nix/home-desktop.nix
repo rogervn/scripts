@@ -4,7 +4,6 @@
   pkgs,
   userName,
   nixvim,
-  pam_shim,
   ...
 }:
 let
@@ -247,11 +246,11 @@ in
         pkgs
         lib
         config
-        pam_shim
         ;
     })
     (import ../home/solaar.nix { inherit pkgs; })
     ../home/ghostty.nix
     ../home/noctalia_config.nix
+    ../home/noctalia_host_pam.nix
   ];
 }
