@@ -110,6 +110,7 @@ in
 
     theme = {
       source = "wallpaper";
+      terminal_colors = "standard";
       templates.builtin_ids = [
         "ghostty"
         "hyprland"
@@ -177,7 +178,9 @@ in
 
     bar.main = {
       position = "top";
+      layer = "auto";
       background_opacity = 0.0;
+      compositor_blur = false;
       contact_shadow = true;
       capsule = true;
       capsule_padding = 10.0;
@@ -251,6 +254,7 @@ in
         show_value = true;
       };
 
+      volume.hide_label_when_muted = true;
       input_volume = {
         type = "volume";
         device = "input";

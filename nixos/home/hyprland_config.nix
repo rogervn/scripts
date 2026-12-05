@@ -233,7 +233,11 @@ in
           wrap_focus = false;
           wrap_swapcol = false;
         };
-        cursor.no_warps = true;
+        cursor = {
+          no_warps = true;
+          # 2 = force; 1 is ignored while no_warps is set
+          warp_on_monitor_change = 2;
+        };
         decoration = {
           rounding = 10;
           blur = {
@@ -435,17 +439,6 @@ in
         {
           match.class = "^(mpv|vlc)$";
           immediate = true;
-        }
-      ];
-      layer_rule = [
-        {
-          match.namespace = "^noctalia-bar-main$";
-          blur = false;
-          ignore_alpha = 1.0;
-        }
-        {
-          match.namespace = "^noctalia-.*click-shield$";
-          blur = false;
         }
       ];
 
