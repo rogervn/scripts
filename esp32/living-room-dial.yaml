@@ -28,6 +28,7 @@ esphome:
       - output.turn_off: status_led
       - light.turn_off: led_ring
       - delay: 150ms
+      - lambda: id(lvgl_comp)->set_rotation(id(rotation));
       - light.turn_on:
           id: backlight
           brightness: 80%
@@ -111,6 +112,18 @@ globals:
     type: bool
     initial_value: "false"
   # The current touch started while the screen was asleep, so it only wakes it
+  # Screen rotation in degrees, kept across reboots
+  - id: rotation
+    type: int
+    restore_value: true
+    initial_value: "0"
+  # Long-press the knob, then turn it to rotate the screen
+  - id: rotate_mode
+    type: bool
+    initial_value: "false"
+  - id: rotate_ms
+    type: uint32_t
+    initial_value: "0"
   - id: touch_woke
     type: bool
     initial_value: "false"
@@ -260,22 +273,26 @@ touchscreen:
   # picker drag, swipe, or tap on the centre number. LVGL widgets have no click actions.
   on_touch:
     - lambda: |-
+        int32_t x = touch.x, y = touch.y;
+        id(lvgl_comp)->rotate_coordinates(x, y);
         id(touch_woke) = id(asleep);
-        id(t_x0) = id(t_x1) = touch.x;
-        id(t_y0) = id(t_y1) = touch.y;
+        id(t_x0) = id(t_x1) = x;
+        id(t_y0) = id(t_y1) = y;
         if (!id(touch_woke) && !lv_obj_has_flag(id(ov_pick), LV_OBJ_FLAG_HIDDEN))
-          id(ring_pick)->execute(touch.x, touch.y);
+          id(ring_pick)->execute(x, y);
     - script.execute: wake
   on_update:
     - lambda: |-
         if (touches.empty()) return;
-        id(t_x1) = touches[0].x;
-        id(t_y1) = touches[0].y;
+        int32_t x = touches[0].x, y = touches[0].y;
+        id(lvgl_comp)->rotate_coordinates(x, y);
+        id(t_x1) = x;
+        id(t_y1) = y;
         if (!id(touch_woke) && !lv_obj_has_flag(id(ov_pick), LV_OBJ_FLAG_HIDDEN))
-          id(ring_pick)->execute(touches[0].x, touches[0].y);
+          id(ring_pick)->execute(x, y);
   on_release:
     - lambda: |-
-        if (id(touch_woke)) return;
+        if (id(touch_woke) || id(rotate_mode)) return;
         if (!lv_obj_has_flag(id(ov_pick), LV_OBJ_FLAG_HIDDEN)) {
           if (id(pick_idx) >= 0) id(pick_commit).execute();
           else id(close_picker).execute();
@@ -363,28 +380,44 @@ binary_sensor:
       - delayed_on: 20ms
     on_press:
       - script.execute: wake
-      # Picker open: just close it. Volume page: toggle mute. Light pages: off only,
-      # since the dial can't know which lights to turn on
-      - if:
-          condition:
-            lambda: return !lv_obj_has_flag(id(ov_pick), LV_OBJ_FLAG_HIDDEN);
-          then:
-            - script.execute: close_picker
-          else:
-            - if:
-                condition:
-                  lambda: return id(cur_page) == 0;
-                then:
-                  - homeassistant.action:
-                      action: media_player.volume_mute
-                      data:
-                        entity_id: ${speaker_entity}
-                        is_volume_muted: !lambda 'return id(muted) ? "false" : "true";'
-                else:
-                  - homeassistant.action:
-                      action: light.turn_off
-                      data:
-                        entity_id: ${lights_entity}
+    # Hold ~1.5 s: rotate mode (fires while still held)
+    on_multi_click:
+      - timing:
+          - ON for at least 1.5s
+        then:
+          - script.execute: enter_rotate
+    # Quick press. Rotate mode: finish. Picker open: close it. Volume page: toggle mute.
+    # Light pages: off only, since the dial can't know which lights to turn on
+    on_click:
+      - min_length: 20ms
+        max_length: 700ms
+        then:
+          - if:
+              condition:
+                lambda: return id(rotate_mode);
+              then:
+                - script.execute: exit_rotate
+              else:
+                - if:
+                    condition:
+                      lambda: return !lv_obj_has_flag(id(ov_pick), LV_OBJ_FLAG_HIDDEN);
+                    then:
+                      - script.execute: close_picker
+                    else:
+                      - if:
+                          condition:
+                            lambda: return id(cur_page) == 0;
+                          then:
+                            - homeassistant.action:
+                                action: media_player.volume_mute
+                                data:
+                                  entity_id: ${speaker_entity}
+                                  is_volume_muted: !lambda 'return id(muted) ? "false" : "true";'
+                          else:
+                            - homeassistant.action:
+                                action: light.turn_off
+                                data:
+                                  entity_id: ${lights_entity}
 
   - platform: homeassistant
     id: ha_lights
@@ -456,6 +489,21 @@ script:
           id(last_local_ms) = millis();
           id(refresh_ui).execute();
 
+  - id: enter_rotate
+    mode: single
+    then:
+      - script.execute: close_picker
+      - lambda: |-
+          id(rotate_mode) = true;
+          id(rotate_ms) = millis();
+      - lvgl.widget.show: ov_rotate
+
+  - id: exit_rotate
+    mode: single
+    then:
+      - lambda: id(rotate_mode) = false;
+      - lvgl.widget.hide: ov_rotate
+
   - id: open_picker
     mode: single
     then:
@@ -499,6 +547,12 @@ script:
           id(wake).execute();
           // First nudge only wakes the screen; with the picker open it just closes it
           if (was_asleep) return;
+          if (id(rotate_mode)) {
+            id(rotation) = ((id(rotation) + dir * 90) % 360 + 360) % 360;
+            id(rotate_ms) = millis();
+            id(lvgl_comp)->set_rotation(id(rotation));
+            return;
+          }
           if (!lv_obj_has_flag(id(ov_pick), LV_OBJ_FLAG_HIDDEN)) {
             id(close_picker).execute();
             return;
@@ -638,6 +692,12 @@ interval:
           then:
             - lambda: id(asleep) = true;
             - script.execute: close_picker
+            - script.execute: exit_rotate
+      - if:
+          condition:
+            lambda: return id(rotate_mode) && millis() - id(rotate_ms) > 8000;
+          then:
+            - script.execute: exit_rotate
             - light.turn_off:
                 id: backlight
                 transition_length: 1s
@@ -687,10 +747,14 @@ font:
       - "\U000F18D6" # sun-thermometer
       - "\U000F057E" # volume-high
       - "\U000F0581" # volume-off
+      - "\U000F0467" # rotate-right
 
 lvgl:
+  id: lvgl_comp
   displays:
     - round_display
+  # Enables runtime rotation (knob long-press); the panel ignores hardware rotation
+  rotation: 0
   buffer_size: 25%
   page_wrap: true
   theme:
@@ -712,6 +776,23 @@ lvgl:
   # Connection warnings; hidden icons drop out of the row
   top_layer:
     widgets:
+      # Shown while rotating with the knob
+      - obj:
+          id: ov_rotate
+          hidden: true
+          width: 100%
+          height: 100%
+          radius: 0
+          border_width: 0
+          pad_all: 0
+          bg_color: 0x000000
+          bg_opa: 80%
+          clickable: false
+          widgets:
+            - label: { text_font: f_icon, text_color: "${c_vol}", align: CENTER, y: -50, text: "\U000F0467" }
+            - label: { text_font: f_sub, text_letter_space: 3, align: CENTER, y: 6, text: "ROTATE" }
+            - label: { text_font: f_sub, text_color: "${c_muted}", text_letter_space: 2, align: CENTER, y: 44, text: "TURN KNOB" }
+            - label: { text_font: f_sub, text_color: "${c_muted}", text_letter_space: 2, align: CENTER, y: 70, text: "PRESS TO FINISH" }
       # Preset picker for the current page: 8 values on a clock face, driven by ring_pick
       - obj:
           id: ov_pick
