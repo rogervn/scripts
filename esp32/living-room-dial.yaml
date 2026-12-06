@@ -693,14 +693,14 @@ interval:
             - lambda: id(asleep) = true;
             - script.execute: close_picker
             - script.execute: exit_rotate
+            - light.turn_off:
+                id: backlight
+                transition_length: 1s
       - if:
           condition:
             lambda: return id(rotate_mode) && millis() - id(rotate_ms) > 8000;
           then:
             - script.execute: exit_rotate
-            - light.turn_off:
-                id: backlight
-                transition_length: 1s
 
 # ---------------- UI ----------------
 
