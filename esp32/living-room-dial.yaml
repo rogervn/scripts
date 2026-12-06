@@ -26,7 +26,10 @@ esphome:
       - output.turn_on: VCC_5
       - switch.turn_on: vcc_3
       - output.turn_off: status_led
-      - light.turn_off: led_ring
+      - light.turn_on:
+          id: led_ring
+          brightness: 100%
+          effect: Dial
       - delay: 150ms
       - lambda: id(lvgl_comp)->set_rotation(id(rotation));
       - light.turn_on:
@@ -154,10 +157,12 @@ output:
   - platform: gpio
     id: VCC_5
     pin: GPIO2
-  # Board status LED; left undriven it floats on
+  # Board power indicator, active-low
   - platform: gpio
     id: status_led
-    pin: GPIO40
+    pin:
+      number: GPIO40
+      inverted: true
 
 switch:
   - platform: gpio
@@ -173,15 +178,63 @@ light:
     output: backlight_pwm
     restore_mode: ALWAYS_ON
     default_transition_length: 400ms
-  # Addressable ring around the knob; data line floats at boot otherwise
+  # Addressable ring around the knob; its power rail is only on while it's lit
+  # Driven only by the Dial effect, so it's not exposed to HA
   - platform: esp32_rmt_led_strip
     id: led_ring
-    name: LED ring
+    power_supply: led_power
     pin: GPIO48
     num_leds: 8
     chipset: WS2812
     rgb_order: GRB
     restore_mode: ALWAYS_OFF
+    default_transition_length: 0s
+    effects:
+      # Level meter while adjusting, faint red while HA is disconnected, otherwise off
+      - addressable_lambda:
+          name: Dial
+          update_interval: 40ms
+          lambda: |-
+            const float MAX = 0.35f;  // keep it gentle, especially at night
+            const int n = it.size();
+            const uint32_t now = millis();
+            auto scale = [](uint32_t c, float k) {
+              return Color((uint8_t) (((c >> 16) & 0xFF) * k), (uint8_t) (((c >> 8) & 0xFF) * k), (uint8_t) ((c & 0xFF) * k));
+            };
+            bool picking = !lv_obj_has_flag(id(ov_pick), LV_OBJ_FLAG_HIDDEN);
+            bool adjusting = !id(asleep) && (picking || now - id(last_local_ms) < 3000);
+            if (adjusting) {
+              int pg = id(cur_page);
+              float frac; uint32_t col;
+              if (pg == 0) { frac = id(vol) / 30.0f; col = ${c_vol}; }
+              else if (pg == 1) { frac = (id(bri) - 10) / 90.0f; col = ${c_bri}; }
+              else {
+                float k = (id(warm) - 2200) / 4300.0f;
+                frac = k;
+                auto m = [k](int a, int b) { return (int) (a + (b - a) * k); };
+                col = (m(0xFF, 0xCF) << 16) | (m(0x8A, 0xE3) << 8) | m(0x2A, 0xFF);
+              }
+              // Mirror the on-screen arc: 270° clockwise from bottom-left, gap at the bottom.
+              // LED i sits at 67.5° + 45°·i clockwise from the top at rotation 0 (calibrated).
+              float sweep = std::clamp(frac, 0.0f, 1.0f) * 270.0f;
+              for (int i = 0; i < n; i++) {
+                float a = fmodf(67.5f + 45.0f * i - id(rotation) + 720.0f, 360.0f);
+                float p = fmodf(a - 225.0f + 360.0f, 360.0f);  // position along the arc
+                if (p > 270.0f) { it[i] = Color::BLACK; continue; }
+                float lit = std::clamp((sweep - p) / 45.0f + 0.5f, 0.0f, 1.0f);
+                it[i] = scale(col, MAX * (0.08f + 0.92f * lit));
+              }
+              return;
+            }
+            if (!api::global_api_server->is_connected()) {
+              it.all() = Color(12, 0, 0);
+              return;
+            }
+            it.all() = Color::BLACK;
+
+power_supply:
+  - id: led_power
+    pin: GPIO17
 
 spi:
   id: spi_bus
