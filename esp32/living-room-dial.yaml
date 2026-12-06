@@ -982,6 +982,19 @@ lvgl:
         - label: { id: icon_vol, styles: icon_style, text: "\U000F057E", text_color: "${c_vol}" }
         - label: { id: val_vol, styles: value_style, text: "10" }
         - label: { id: sub_vol, styles: sub_style, text: "VOLUME" }
+        - obj:
+            align: CENTER
+            y: 132
+            width: 60
+            height: 12
+            bg_opa: TRANSP
+            border_width: 0
+            pad_all: 0
+            layout: { type: FLEX, flex_flow: ROW, flex_align_main: CENTER, flex_align_cross: CENTER, pad_column: 8 }
+            widgets:
+              - obj: { styles: dot, width: 22, bg_color: "${c_vol}" }
+              - obj: { styles: dot }
+              - obj: { styles: dot }
 
     - id: page_bri
       styles: page_style
