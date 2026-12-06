@@ -22,6 +22,7 @@ First flash over USB: `--device /dev/ttyACM0` (dial) or `/dev/ttyUSB0` (panel).
 ```yaml
 wifi_ssid: "..."
 wifi_password: "..."
+wifi_hidden: true          # SSID is hidden
 dial_api_key: "..."      # head -c32 /dev/urandom | base64
 dial_fallback_ap_password: "..."
 panel_api_key: "..."
