@@ -31,14 +31,16 @@
         "flakes"
       ];
       trusted-users = [ userName ];
-      # Binary caches for the CachyOS kernel and the RPi vendor kernel (nixos-rpi flake)
+      # Binary caches for the CachyOS kernel, the RPi vendor kernel and authentik (built here for kirby)
       extra-substituters = [
         "https://cache.lantian.pub/lantian"
         "https://nixos-raspberrypi.cachix.org"
+        "https://nix-community.cachix.org"
       ];
       extra-trusted-public-keys = [
         "lantian:WVGO7vsRMSEN+h7Lp7kv6SAmrkEXgUGbbXm7jMDjBuQ="
         "nixos-raspberrypi.cachix.org-1:4iMO9LXa8BqhU+Rpg6LQKiGa2lsNh/j2oiYLNOQ5sPI="
+        "nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs="
       ];
     };
     gc = {
