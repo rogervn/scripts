@@ -6,6 +6,7 @@ substitutions:
   timer_start_script: script.start_living_room_timer
   status_entity: input_select.living_room_status
   tv_entity: media_player.lg_webos_smart_tv
+  shield_remote: remote.shield
   sleep_after: 30s
 
   c_bg: "0x0E0E12"
@@ -14,7 +15,7 @@ substitutions:
   c_text: "0xFFFFFF"
   c_muted: "0x8A8A96"
   c_pc: "0x4CAF50"
-  c_scenes: "0x9C7CFF"
+  c_remote: "0x9C7CFF"
   c_timer: "0xFFB547"
   c_ok: "0x4CAF50"
   c_alert: "0xFF5252"
@@ -244,6 +245,12 @@ text_sensor:
     on_value:
       - script.execute: refresh_ui
   - platform: homeassistant
+    id: tv_muted
+    entity_id: ${tv_entity}
+    attribute: is_volume_muted
+    on_value:
+      - script.execute: refresh_ui
+  - platform: homeassistant
     id: status
     entity_id: ${status_entity}
     on_value:
@@ -261,6 +268,12 @@ sensor:
     on_value:
       - script.execute: refresh_ui
   - platform: homeassistant
+    id: tv_volume
+    entity_id: ${tv_entity}
+    attribute: volume_level
+    on_value:
+      - script.execute: refresh_ui
+  - platform: homeassistant
     id: timer_mins
     entity_id: ${timer_minutes}
     on_value:
@@ -275,8 +288,34 @@ script:
   - id: open_settings
     mode: single
     then:
-      - lvgl.widget.hide: [ov_scenes, ov_timer, ov_input]
+      - lvgl.widget.hide: [ov_remote, ov_timer, ov_input]
       - lvgl.widget.show: ov_settings
+
+  # Keys go to the Shield directly when it's the input, otherwise to the TV
+  - id: remote_key
+    mode: queued
+    max_runs: 5
+    parameters:
+      btn: std::string
+    then:
+      - if:
+          condition:
+            lambda: return id(tv_source).state == "SHIELD Game Console";
+          then:
+            - homeassistant.action:
+                action: remote.send_command
+                data:
+                  entity_id: ${shield_remote}
+                  command: !lambda |-
+                    if (btn == "ENTER") return std::string("DPAD_CENTER");
+                    if (btn == "UP" || btn == "DOWN" || btn == "LEFT" || btn == "RIGHT") return "DPAD_" + btn;
+                    return btn;
+          else:
+            - homeassistant.action:
+                action: webostv.button
+                data:
+                  entity_id: ${tv_entity}
+                  button: !lambda return btn;
 
   - id: rotate_by
     mode: queued
@@ -290,7 +329,7 @@ script:
   - id: screen_off
     mode: single
     then:
-      - lvgl.widget.hide: [ov_scenes, ov_timer, ov_input, ov_settings]
+      - lvgl.widget.hide: [ov_remote, ov_timer, ov_input, ov_settings]
       - light.turn_off: backlight
       - lvgl.pause:
 
@@ -351,6 +390,18 @@ script:
           else if (src == "Live TV") src_name = "TV";
           bool tv_on = id(tv_state).state == "on";
           lv_label_set_text(id(input_sub), tv_on ? src_name : "TV off");
+          const char *target = !tv_on ? "TV off" : src == "SHIELD Game Console" ? "Shield" : "LG TV";
+          lv_label_set_text(id(remote_sub), target);
+          lv_label_set_text(id(remote_title), target);
+          bool muted = id(tv_muted).state == "True" || id(tv_muted).state == "true";
+          if (muted) lv_label_set_text(id(vol_label), "Muted");
+          else if (isnan(id(tv_volume).state)) lv_label_set_text(id(vol_label), "Volume");
+          else {
+            snprintf(buf, sizeof(buf), "Volume %.0f", id(tv_volume).state * 100);
+            lv_label_set_text(id(vol_label), buf);
+          }
+          lv_obj_set_style_text_color(id(vol_label), lv_color_hex(muted ? ${c_alert} : ${c_text}), 0);
+          lv_obj_set_style_text_color(id(mute_icon), lv_color_hex(muted ? ${c_alert} : ${c_muted}), 0);
           lv_obj_set_style_text_color(id(tv_power_icon), lv_color_hex(tv_on ? ${c_pc} : ${c_muted}), 0);
 
           // Timer strip on the status tile, and the timer length picker
@@ -452,6 +503,7 @@ font:
       - "\U000F03E4" # pause
       - "\U000F04DB" # stop
       - "\U000F0425" # power
+      - "\U000F0156" # close
   - file: { type: gfonts, family: Montserrat, weight: 600 }
     id: f_title
     size: 24
@@ -467,13 +519,10 @@ font:
     size: 52
     glyphs:
       - "\U000F0AAB" # desktop-tower-monitor
-      - "\U000F03D8" # palette
+      - "\U000F0454" # remote
       - "\U000F051B" # timer-outline
       - "\U000F08A8" # clipboard-check-outline
-      - "\U000F050D" # theater
       - "\U000F0502" # television
-      - "\U000F171C" # food-turkey
-      - "\U000F0B79" # chat
       - "\U000F040A" # play
       - "\U000F03E4" # pause
       - "\U000F04DB" # stop
@@ -482,6 +531,16 @@ font:
       - "\U000F0465" # rotate-left
       - "\U000F0467" # rotate-right
       - "\U000F0D90" # monitor-off
+      - "\U000F004D" # arrow-left
+      - "\U000F0143" # chevron-up
+      - "\U000F0140" # chevron-down
+      - "\U000F0141" # chevron-left
+      - "\U000F0142" # chevron-right
+      - "\U000F02DC" # home
+      - "\U000F040E" # play-pause
+      - "\U000F075E" # volume-minus
+      - "\U000F075D" # volume-plus
+      - "\U000F075F" # volume-off
 
 lvgl:
   id: lvgl_comp
@@ -495,7 +554,7 @@ lvgl:
   on_idle:
     timeout: ${sleep_after}
     then:
-      - lvgl.widget.hide: [ov_scenes, ov_timer, ov_input, ov_settings]
+      - lvgl.widget.hide: [ov_remote, ov_timer, ov_input, ov_settings]
       - light.turn_off: backlight
       - lvgl.pause:
 
@@ -544,6 +603,15 @@ lvgl:
       height: 96
       radius: 24
       bg_color: ${c_tile}
+    - id: dpad_btn
+      width: 92
+      height: 92
+      radius: 24
+    - id: dpad_corner
+      width: 92
+      height: 92
+      radius: 46
+      bg_color: 0x16161B
     - id: overlay_bg
       width: 100%
       height: 100%
@@ -580,16 +648,16 @@ lvgl:
           - label: { id: pc_sub, styles: sub_style, text: "-" }
 
     - button:
-        id: tile_scenes
+        id: tile_remote
         styles: tile
         x: 246
         y: 12
         on_click:
-          - lvgl.widget.show: ov_scenes
+          - lvgl.widget.show: ov_remote
         widgets:
-          - label: { styles: icon_style, text: "\U000F03D8", text_color: "${c_scenes}" }
-          - label: { styles: title_style, text: "Scenes" }
-          - label: { styles: sub_style, text: "Living room" }
+          - label: { styles: icon_style, text: "\U000F0454", text_color: "${c_remote}" }
+          - label: { styles: title_style, text: "Remote" }
+          - label: { id: remote_sub, styles: sub_style, text: "-" }
 
     - button:
         id: tile_input
@@ -829,73 +897,170 @@ lvgl:
                 clickable: false
                 widgets:
                   - label: { text_font: f_badge, align: CENTER, text: "\U000F1A47", text_color: 0xFFFFFF }
-      # Scene picker; tapping the dimmed background closes it
+      # TV remote: arrows hold to repeat, corners hold Back/Home/Mute/Play; tapping the dimmed background closes it
       - obj:
-          id: ov_scenes
+          id: ov_remote
           styles: overlay_bg
           hidden: true
           on_click:
-            - lvgl.widget.hide: ov_scenes
+            - lvgl.widget.hide: ov_remote
           widgets:
-            - label: { text_font: f_title, align: TOP_MID, y: 26, text: "Scenes" }
+            - label: { id: remote_title, text_font: f_title, align: TOP_MID, y: 26, text: "Remote" }
+            - button:
+                align: TOP_LEFT
+                x: 12
+                y: 12
+                width: 52
+                height: 52
+                radius: 26
+                bg_color: 0x2A2A33
+                on_click:
+                  - lvgl.widget.hide: ov_remote
+                widgets:
+                  - label: { text_font: f_btn, align: CENTER, text: "\U000F0156", text_color: "${c_muted}" }
             - obj:
-                align: CENTER
-                y: 16
-                width: 440
-                height: 400
+                align: TOP_MID
+                y: 70
+                width: 300
+                height: 300
                 bg_opa: TRANSP
                 border_width: 0
                 pad_all: 0
-                layout:
-                  type: FLEX
-                  flex_flow: COLUMN
-                  flex_align_main: CENTER
-                  pad_row: 12
                 widgets:
                   - button:
-                      styles: overlay_btn
-                      width: 100%
-                      on_click:
-                        - homeassistant.action:
-                            action: scene.turn_on
-                            data: { entity_id: scene.watching_tv_weekday }
-                        - lvgl.widget.hide: ov_scenes
+                      styles: dpad_btn
+                      x: 104
+                      y: 0
+                      on_press:
+                        - script.execute: { id: remote_key, btn: "UP" }
+                      on_long_press_repeat:
+                        - script.execute: { id: remote_key, btn: "UP" }
                       widgets:
-                        - label: { text_font: f_icon, align: LEFT_MID, x: 16, text: "\U000F050D", text_color: "${c_scenes}" }
-                        - label: { text_font: f_title, align: LEFT_MID, x: 90, text: "TV weekday night" }
+                        - label: { text_font: f_icon, align: CENTER, text: "\U000F0143" }
                   - button:
-                      styles: overlay_btn
-                      width: 100%
-                      on_click:
-                        - homeassistant.action:
-                            action: scene.turn_on
-                            data: { entity_id: scene.watching_tv_weekend_night }
-                        - lvgl.widget.hide: ov_scenes
+                      styles: dpad_btn
+                      x: 0
+                      y: 104
+                      on_press:
+                        - script.execute: { id: remote_key, btn: "LEFT" }
+                      on_long_press_repeat:
+                        - script.execute: { id: remote_key, btn: "LEFT" }
                       widgets:
-                        - label: { text_font: f_icon, align: LEFT_MID, x: 16, text: "\U000F0502", text_color: "${c_scenes}" }
-                        - label: { text_font: f_title, align: LEFT_MID, x: 90, text: "TV weekend night" }
+                        - label: { text_font: f_icon, align: CENTER, text: "\U000F0141" }
                   - button:
-                      styles: overlay_btn
-                      width: 100%
-                      on_click:
-                        - homeassistant.action:
-                            action: scene.turn_on
-                            data: { entity_id: scene.dinner }
-                        - lvgl.widget.hide: ov_scenes
+                      styles: dpad_btn
+                      x: 208
+                      y: 104
+                      on_press:
+                        - script.execute: { id: remote_key, btn: "RIGHT" }
+                      on_long_press_repeat:
+                        - script.execute: { id: remote_key, btn: "RIGHT" }
                       widgets:
-                        - label: { text_font: f_icon, align: LEFT_MID, x: 16, text: "\U000F171C", text_color: "${c_scenes}" }
-                        - label: { text_font: f_title, align: LEFT_MID, x: 90, text: "Dinner" }
+                        - label: { text_font: f_icon, align: CENTER, text: "\U000F0142" }
                   - button:
-                      styles: overlay_btn
-                      width: 100%
+                      styles: dpad_btn
+                      x: 104
+                      y: 208
+                      on_press:
+                        - script.execute: { id: remote_key, btn: "DOWN" }
+                      on_long_press_repeat:
+                        - script.execute: { id: remote_key, btn: "DOWN" }
+                      widgets:
+                        - label: { text_font: f_icon, align: CENTER, text: "\U000F0140" }
+                  - button:
+                      styles: dpad_corner
+                      x: 0
+                      y: 0
+                      on_click:
+                        - script.execute: { id: remote_key, btn: "BACK" }
+                      widgets:
+                        - label: { text_font: f_icon, align: CENTER, text: "\U000F004D", text_color: "${c_muted}" }
+                  - button:
+                      styles: dpad_corner
+                      x: 208
+                      y: 0
+                      on_click:
+                        - script.execute: { id: remote_key, btn: "HOME" }
+                      widgets:
+                        - label: { text_font: f_icon, align: CENTER, text: "\U000F02DC", text_color: "${c_muted}" }
+                  - button:
+                      styles: dpad_corner
+                      x: 0
+                      y: 208
                       on_click:
                         - homeassistant.action:
-                            action: scene.turn_on
-                            data: { entity_id: scene.visitors }
-                        - lvgl.widget.hide: ov_scenes
+                            action: webostv.button
+                            data: { entity_id: "${tv_entity}", button: MUTE }
                       widgets:
-                        - label: { text_font: f_icon, align: LEFT_MID, x: 16, text: "\U000F0B79", text_color: "${c_scenes}" }
-                        - label: { text_font: f_title, align: LEFT_MID, x: 90, text: "Visitors" }
+                        - label: { id: mute_icon, text_font: f_icon, align: CENTER, text: "\U000F075F", text_color: "${c_muted}" }
+                  - button:
+                      styles: dpad_corner
+                      x: 208
+                      y: 208
+                      on_click:
+                        - if:
+                            condition:
+                              lambda: return id(tv_source).state == "SHIELD Game Console";
+                            then:
+                              - script.execute: { id: remote_key, btn: "MEDIA_PLAY_PAUSE" }
+                            else:
+                              - homeassistant.action:
+                                  action: media_player.media_play_pause
+                                  data: { entity_id: "${tv_entity}" }
+                      widgets:
+                        - label: { text_font: f_icon, align: CENTER, text: "\U000F040E", text_color: "${c_muted}" }
+                  - button:
+                      styles: dpad_btn
+                      x: 104
+                      y: 104
+                      radius: 46
+                      bg_color: 0x2A2A33
+                      on_click:
+                        - script.execute: { id: remote_key, btn: "ENTER" }
+                      widgets:
+                        - label: { text_font: f_title, align: CENTER, text: "OK" }
+            # Volume always goes to the TV, which drives the soundbar; hold to repeat
+            - obj:
+                align: BOTTOM_MID
+                y: -14
+                width: 456
+                height: 84
+                radius: 24
+                bg_color: 0x16161B
+                border_width: 0
+                pad_all: 0
+                widgets:
+                - button:
+                    align: LEFT_MID
+                    width: 120
+                    height: 84
+                    radius: 24
+                    on_press:
+                      - homeassistant.action:
+                          action: media_player.volume_down
+                          data: { entity_id: "${tv_entity}" }
+                    on_long_press_repeat:
+                      - homeassistant.action:
+                          action: media_player.volume_down
+                          data: { entity_id: "${tv_entity}" }
+                    widgets:
+                      - label: { text_font: f_icon, align: CENTER, text: "\U000F075E" }
+                - label: { id: vol_label, text_font: f_title, align: CENTER, text: "-" }
+                - button:
+                    align: RIGHT_MID
+                    width: 120
+                    height: 84
+                    radius: 24
+                    on_press:
+                      - homeassistant.action:
+                          action: media_player.volume_up
+                          data: { entity_id: "${tv_entity}" }
+                    on_long_press_repeat:
+                      - homeassistant.action:
+                          action: media_player.volume_up
+                          data: { entity_id: "${tv_entity}" }
+                    widgets:
+                      - label: { text_font: f_icon, align: CENTER, text: "\U000F075D" }
 
       # TV input picker; tapping the dimmed background closes it
       - obj:
