@@ -1,4 +1,5 @@
 {
+  config,
   lib,
   userName,
   hostName,
@@ -49,15 +50,36 @@
     firewall.allowedTCPPorts = [ 22 ];
   };
 
-  # Own OAuth client, revocable without touching pikachu
-  age.secrets.tailscale_auth_key = {
-    file = ../../modules/secrets/scorpion_tailscale_auth_key.age;
-    mode = "400";
+  age.secrets = {
+    # Own OAuth client, revocable without touching pikachu
+    tailscale_auth_key = {
+      file = ../../modules/secrets/scorpion_tailscale_auth_key.age;
+      mode = "400";
+    };
+    cloudflare_ddns_token = {
+      file = ../../modules/secrets/cloudflare_ddns_token.age;
+      mode = "400";
+    };
+    # CLOUDFLARE_DOMAINS=<fqdn>, kept out of the repo
+    cloudflare_ddns_env_file = {
+      file = ../../modules/secrets/scorpion_cloudflare_ddns_env_file.age;
+      mode = "400";
+    };
+  };
+
+  # Publishes the site's public IPv4 and scorpion's IPv6
+  services.cloudflare-dyndns = {
+    enable = true;
+    apiTokenFile = config.age.secrets.cloudflare_ddns_token.path;
+    ipv4 = true;
+    ipv6 = true;
   };
 
   myServices.tailscale.advertiseRoutes = [ "192.168.15.0/24" ];
 
   systemd.services = {
+    # Overrides the module's empty CLOUDFLARE_DOMAINS
+    cloudflare-dyndns.serviceConfig.EnvironmentFile = config.age.secrets.cloudflare_ddns_env_file.path;
     # No RTC battery: wait for NTP so tailscale's TLS sees the real date.
     chrony-wait = {
       description = "Wait for chrony to synchronise the clock";

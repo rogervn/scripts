@@ -166,6 +166,11 @@ in
     kratos
     pikachu
     mog
+    scorpion
+  ];
+  "scorpion_cloudflare_ddns_env_file.age".publicKeys = [
+    kratos
+    scorpion
   ];
   "cloudflare_ddns_env_file.age".publicKeys = [
     kratos
