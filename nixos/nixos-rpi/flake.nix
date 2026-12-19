@@ -92,10 +92,12 @@
           disko.nixosModules.disko
           ../hosts/pikachu/disko.nix
         ];
+        scorpion = mkPi "scorpion" nixos-raspberrypi.nixosModules.raspberry-pi-5 sdImage;
       };
       images = {
         pico = self.nixosConfigurations.pico.config.system.build.sdImage;
         pichu = self.nixosConfigurations.pichu.config.system.build.sdImage;
+        scorpion = self.nixosConfigurations.scorpion.config.system.build.sdImage;
         # nvmd's installer, using the root password hash write-installer.sh puts on the card
         rpi5-installer =
           (nixos-raspberrypi.nixosConfigurations.rpi5-installer.extendModules {

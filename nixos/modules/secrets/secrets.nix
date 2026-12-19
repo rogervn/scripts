@@ -5,6 +5,7 @@ let
   # Shared age identity of the Raspberry Pis (pico, pichu)
   rpi = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFFCnPLdKwtfQ/MmwhQnHwOunOpEQ9f6jCg0AYfbytPx";
   pikachu = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHlMwEhHRTS4l1Nv+yKHcmw1RrIdj8TjVe87639Jx2TL";
+  scorpion = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJY1moeRbZidhj91sB1alhGHDFrcldAGqEhrRENetFVx";
   snorlax = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA7oBoq6qfSegWYiov46W11wuOZMq+B4zaGt45SfN/g/";
   mog = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINeIjCWbfG/0k8wpBAN5WQu5ikl8mSAOiLEbqsSD0WaP";
   kirby = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIflQBy+YtPvpu2N5XVAsUn3c6lY8uNYExDv2THYFyYA";
@@ -51,12 +52,14 @@ in
     mog
     rpi
     pikachu
+    scorpion
   ];
   "serveruser_authorized_keys.age".publicKeys = [
     kratos
     mog
     rpi
     pikachu
+    scorpion
   ];
   "datauser_pass_hash.age".publicKeys = [
     kratos
@@ -78,6 +81,10 @@ in
     kratos
     mog
     pikachu
+  ];
+  "scorpion_tailscale_auth_key.age".publicKeys = [
+    kratos
+    scorpion
   ];
   "vaultwarden_env_file.age".publicKeys = [
     kratos
