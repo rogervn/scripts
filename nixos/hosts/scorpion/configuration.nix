@@ -110,8 +110,19 @@
     systemd-resolved.stopIfChanged = false;
   };
 
-  # Don't require sudo/root to `reboot` or `poweroff`.
-  security.polkit.enable = true;
+  # Lets serveruser `poweroff` over SSH without sudo.
+  security.polkit = {
+    enable = true;
+    extraConfig = ''
+      polkit.addRule(function(action, subject) {
+        if (subject.user == "${userName}" &&
+            (action.id == "org.freedesktop.login1.power-off" ||
+             action.id == "org.freedesktop.login1.power-off-multiple-sessions")) {
+          return polkit.Result.YES;
+        }
+      });
+    '';
+  };
 
   system.stateVersion = "26.05";
 }
