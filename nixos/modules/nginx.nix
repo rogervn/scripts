@@ -51,7 +51,8 @@ in
             useACMEHost = certName;
             forceSSL = true;
             locations."/" = {
-              proxyPass = svc.hosts.getSingleHost.localUrl;
+              # By IP so the startup config test does not depend on DNS
+              proxyPass = "http://${svc.hosts.getSingleHost.ip}:${toString svc.port}";
               proxyWebsockets = true;
               extraConfig = ''
                 proxy_request_buffering off;
