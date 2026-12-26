@@ -8,7 +8,8 @@
     packages = with pkgs; [
       claude-code
       codex
-      ha-mcp
+      # TODO: drop once https://github.com/NixOS/nixpkgs/issues/607439 is fixed (test harness breakage)
+      (ha-mcp.overridePythonAttrs { doCheck = false; })
       uv
       python313
     ];
