@@ -49,7 +49,7 @@
 
   hardware = {
     bluetooth.enable = true;
-    enableAllFirmware = true;
+    enableRedistributableFirmware = true;
   };
 
   fonts.packages = [ pkgs.nerd-fonts.jetbrains-mono ];

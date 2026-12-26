@@ -50,7 +50,7 @@ in
   nix.settings.trusted-users = [ userName ];
 
   hardware.bluetooth.enable = true;
-  hardware.enableAllFirmware = true;
+  hardware.enableRedistributableFirmware = true;
 
   fonts.packages = [ pkgs.nerd-fonts.jetbrains-mono ];
 

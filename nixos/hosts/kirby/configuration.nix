@@ -88,7 +88,7 @@ in
 
   time.timeZone = "Europe/London";
 
-  hardware.enableAllFirmware = true;
+  hardware.enableRedistributableFirmware = true;
 
   networking = {
     inherit hostName;
