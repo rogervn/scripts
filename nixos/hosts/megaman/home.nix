@@ -17,7 +17,7 @@
 
       imports = [
         (import ../../home/dotfiles.nix { inherit config lib pkgs; })
-        ../../home/llm-clis.nix
+        (import ../../home/llm-clis.nix { })
         (import ../../home/hyprland_config.nix {
           inherit pkgs lib;
           monitors = [

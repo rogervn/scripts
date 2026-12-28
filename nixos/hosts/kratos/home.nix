@@ -29,7 +29,7 @@
             }
           ];
         })
-        ../../home/llm-clis.nix
+        (import ../../home/llm-clis.nix { localModel = "muse-glimmer-1.5-3bit"; })
         (import ../../home/nvim.nix { inherit pkgs nixvim; })
         (import ../../home/zsh.nix { inherit pkgs; })
         ../../home/ghostty.nix
