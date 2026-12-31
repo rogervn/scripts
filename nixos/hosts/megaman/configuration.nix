@@ -77,6 +77,15 @@
       enable = true;
       pulse.enable = true;
     };
+    # TODO: remove this pin once nixpkgs has a release newer than 1.7.3, the last one without auto_start_pam.
+    displayManager.noctalia-greeter.package = pkgs.noctalia-greeter.overrideAttrs {
+      src = pkgs.fetchFromGitHub {
+        owner = "noctalia-dev";
+        repo = "noctalia-greeter";
+        rev = "a04fae5435fa98f2cb6404e63593801ad0d37026";
+        hash = "sha256-x781SYrYsYcHHNUC5mR31okEQ8IfvwZAs3BrYD3U3t4=";
+      };
+    };
     fprintd.enable = true;
     fwupd.enable = true;
     # Enable touchpad support (enabled default in most desktopManager).
@@ -85,6 +94,7 @@
 
   myServices.noctaliaGreeter = {
     sessionDefault = "Hyprland (uwsm-managed)";
+    luksAutoLogin = true;
     output = {
       name = "eDP-1";
       width = 1920;

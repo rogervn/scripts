@@ -18,6 +18,8 @@ in
       description = "Session to preselect in the noctalia-greeter picker.";
     };
 
+    luksAutoLogin = lib.mkEnableOption "logging in automatically when the LUKS passphrase matches the user's password (needs noctalia-greeter newer than 1.7.3)";
+
     output = lib.mkOption {
       type = lib.types.nullOr (
         lib.types.submodule {
@@ -77,7 +79,12 @@ in
         }
         // {
           user.default = userName;
-          auth.allow_empty_password = true;
+          auth = {
+            allow_empty_password = true;
+          }
+          // lib.optionalAttrs cfg.luksAutoLogin {
+            auto_start_pam = true;
+          };
 
           appearance = {
             scheme = "Synced";
@@ -130,6 +137,13 @@ in
           order = 10001;
           control = "optional";
           modulePath = "${pkgs.gnome-keyring}/lib/security/pam_gnome_keyring.so";
+        };
+        # Accept the LUKS passphrase before fprintd.
+        unix_loadkey = lib.mkIf cfg.luksAutoLogin {
+          order = 10002;
+          control = "sufficient";
+          modulePath = "${config.security.pam.package}/lib/security/pam_unix.so";
+          settings.use_first_pass = true;
         };
       };
     };
