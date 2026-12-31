@@ -7,53 +7,56 @@
 }:
 let
   cfg = config.myServices.noctaliaGreeter;
+  hasLuks = config.boot.initrd.luks.devices != { };
 in
 {
-  options.myServices.noctaliaGreeter.sessionDefault = lib.mkOption {
-    type = lib.types.str;
-    default = "";
-    example = "niri";
-    description = "Session to preselect in the noctalia-greeter picker.";
-  };
-
-  options.myServices.noctaliaGreeter.output = lib.mkOption {
-    type = lib.types.nullOr (
-      lib.types.submodule {
-        options = {
-          name = lib.mkOption {
-            type = lib.types.str;
-            example = "HDMI-A-2";
-            description = "DRM connector on which to show the greeter.";
-          };
-
-          width = lib.mkOption {
-            type = lib.types.ints.positive;
-            example = 1920;
-            description = "Greeter output width in pixels.";
-          };
-
-          height = lib.mkOption {
-            type = lib.types.ints.positive;
-            example = 1080;
-            description = "Greeter output height in pixels.";
-          };
-
-          scale = lib.mkOption {
-            type = lib.types.float;
-            example = 1.0;
-            description = "Greeter UI scale for the selected output.";
-          };
-        };
-      }
-    );
-    default = null;
-    example = {
-      name = "HDMI-A-2";
-      width = 1920;
-      height = 1080;
-      scale = 1.0;
+  options.myServices.noctaliaGreeter = {
+    sessionDefault = lib.mkOption {
+      type = lib.types.str;
+      default = "";
+      example = "niri";
+      description = "Session to preselect in the noctalia-greeter picker.";
     };
-    description = "Optional fixed connector, mode, and UI scale for noctalia-greeter.";
+
+    output = lib.mkOption {
+      type = lib.types.nullOr (
+        lib.types.submodule {
+          options = {
+            name = lib.mkOption {
+              type = lib.types.str;
+              example = "HDMI-A-2";
+              description = "DRM connector on which to show the greeter.";
+            };
+
+            width = lib.mkOption {
+              type = lib.types.ints.positive;
+              example = 1920;
+              description = "Greeter output width in pixels.";
+            };
+
+            height = lib.mkOption {
+              type = lib.types.ints.positive;
+              example = 1080;
+              description = "Greeter output height in pixels.";
+            };
+
+            scale = lib.mkOption {
+              type = lib.types.float;
+              example = 1.0;
+              description = "Greeter UI scale for the selected output.";
+            };
+          };
+        }
+      );
+      default = null;
+      example = {
+        name = "HDMI-A-2";
+        width = 1920;
+        height = 1080;
+        scale = 1.0;
+      };
+      description = "Optional fixed connector, mode, and UI scale for noctalia-greeter.";
+    };
   };
 
   config = {
@@ -114,18 +117,20 @@ in
     security.pam.services.greetd = {
       enableGnomeKeyring = true;
 
-      # Read the LUKS passphrase retained by systemd-cryptsetup and make it
-      # available to compatible PAM modules in greetd's login stack.
-      rules.auth.systemd_loadkey = lib.mkIf (config.boot.initrd.luks.devices != { }) {
-        order = 10000;
-        control = "optional";
-        modulePath = "${config.systemd.package}/lib/security/pam_systemd_loadkey.so";
-      };
-      # Run before fprintd, which otherwise short-circuits the login substack.
-      rules.auth.gnome_keyring_loadkey = lib.mkIf (config.boot.initrd.luks.devices != { }) {
-        order = 10001;
-        control = "optional";
-        modulePath = "${pkgs.gnome-keyring}/lib/security/pam_gnome_keyring.so";
+      rules.auth = {
+        # Read the LUKS passphrase retained by systemd-cryptsetup and make it
+        # available to compatible PAM modules in greetd's login stack.
+        systemd_loadkey = lib.mkIf hasLuks {
+          order = 10000;
+          control = "optional";
+          modulePath = "${config.systemd.package}/lib/security/pam_systemd_loadkey.so";
+        };
+        # Run before fprintd, which otherwise short-circuits the login substack.
+        gnome_keyring_loadkey = lib.mkIf hasLuks {
+          order = 10001;
+          control = "optional";
+          modulePath = "${pkgs.gnome-keyring}/lib/security/pam_gnome_keyring.so";
+        };
       };
     };
   };
