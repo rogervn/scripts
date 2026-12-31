@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ pkgs, userName, ... }:
 let
   # Makes it so hyprland non-uwsm will be hidden
   hyprlandFiltered = pkgs.symlinkJoin {
@@ -77,6 +77,9 @@ in
     upower.enable = true;
     power-profiles-daemon.enable = true;
   };
+
+  # Activation's short-lived D-Bus session would start gvfs and leave a dead ~/.gvfs mount.
+  systemd.services."home-manager-${userName}".environment.GIO_USE_VFS = "local";
 
   security.polkit.enable = true;
 
